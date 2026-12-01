@@ -48,7 +48,9 @@ jobs:
           java-version: '25'
       - name: Install Android SDK platform
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0"
       - name: Run Android JVM unit tests
         working-directory: apps/android
         run: ./gradlew -p . :app:testDebugUnitTest
