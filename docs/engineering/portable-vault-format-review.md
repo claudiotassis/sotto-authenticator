@@ -260,6 +260,47 @@ This test uses ephemeral keys and synthetic data. Provisioning a trusted
 key on a fresh installation, rotating or revoking that key, and selecting
 a portable format remain open.
 
+### Fresh-install sender thumbprint probe
+
+The Rust test receives the presented Ed25519 public key and the expected
+thumbprint URI as separate inputs. It computes a SHA-256 JWK thumbprint over
+the public `crv`, `kty` and `x` fields in that order. The expected fixture
+value was computed independently with Node. [RFC 7638, section 3](https://www.rfc-editor.org/rfc/rfc7638.html#section-3) ·
+[RFC 8037, section 2](https://www.rfc-editor.org/rfc/rfc8037.html#section-2)
+
+The probe accepts the SHA-256 JWK thumbprint URI prefix followed by
+exactly 43 unpadded base64url characters. It rejects a different algorithm,
+padding, whitespace, invalid alphabet characters, truncation and non-zero
+trailing bits. [RFC 9278, section 3](https://www.rfc-editor.org/rfc/rfc9278.html#section-3)
+
+A missing, malformed or mismatched thumbprint URI prevents the reader from
+opening the synthetic export. A match permits signature verification,
+and a changed signature still fails before decryption. These checks ran on
+the host and an API 26 arm64 emulator. Authenticated delivery of the URI
+to the new installation and the sender key lifecycle remain open.
+[Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
+
+### Sender key rotation probe
+
+The Rust probe checks both the original and rotated sender against their
+respective thumbprint URIs. Node signed the same Base fixture using the
+public RFC 8032 TEST 2 key material and computed the second URI
+independently. Reusing the ciphertext isolates the signer comparison.
+The reader opens both signed fixtures with their matching URIs and rejects
+both crossed pairings. [RFC 8032,
+section 7.1](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1)
+
+The test passed on the host and the Android API 26 arm64 emulator.
+Disabling the thumbprint comparison let the rotated signer open with the
+original URI in the host test. Restoring the comparison made the test
+pass again.
+
+A recovery process that uses archived URIs would need to retain the trusted
+URI that matches each backup. A thumbprint identifies the signer. Handling
+compromise of a retired signing key still requires a policy for deciding
+which older backups to accept and how to authenticate their recovery
+records. [Rust probe](../../crates/authenticator-bridge/tests/recovery_hpke.rs)
+
 ### Shared sender signature vector
 
 The fixed signature uses the public Ed25519 test key from RFC 8032
@@ -291,12 +332,16 @@ rejects the Base vector when its context info changes.
 [Base vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.1) ·
 [Auth vector](https://www.rfc-editor.org/rfc/rfc9180.html#appendix-A.2.3)
 
-The Android probe reads the same public fixture through the platform HPKE
-API. On an API 37 emulator, AndroidOpenSSL opened the Base ciphertext and
-rejected changed context info. The same provider reported Auth mode
-unsupported when initialising the Auth recipient. That limits the native
-API as an option for a cross-platform Auth suite. The probe's API 37
-requirement also exceeds the app's API 26 minimum.
+On an API 37 arm64 emulator, AndroidOpenSSL verified the shared Ed25519
+signature and rejected each signed field substitution before attempting
+decryption. The probe imports the fixture's raw public key through Java
+Cryptography Architecture using the SubjectPublicKeyInfo encoding.
+[RFC 8410, section 10.1](https://www.rfc-editor.org/rfc/rfc8410.html#section-10.1)
+
+AndroidOpenSSL then opened the Base ciphertext and rejected changed
+HPKE context info. The provider reported Auth mode as unsupported when
+initialising the Auth recipient. The platform HPKE probe requires API 37,
+and the app supports API 26 and later.
 [Android HPKE API](https://developer.android.com/reference/android/crypto/hpke/Hpke) ·
 [Android provider modes](https://developer.android.com/reference/android/crypto/hpke/HpkeSpi)
 
@@ -312,21 +357,36 @@ later. It runs from the emulator shell with public fixtures.
 
 The test-only Rust reader opens the same Base and Auth ciphertexts with
 `hpke` 0.15.2. It rejects changed context info, a different sender key
-and opening the Auth fixture in Base mode. The test binary also runs on
-an API 34 arm64 emulator, where the probe's API 37 platform interface is
-unavailable. The mobile release check excludes the HPKE crate.
+and opening the Auth fixture in Base mode. For the shared signed vector,
+it verifies the detached signature with `ed25519-dalek` before decryption.
+A changed signature or either signed field substitution fails at the
+signature check. The mobile release check excludes both crates.
 [Rust library](https://docs.rs/hpke/0.15.2/hpke/)
+[Ed25519 verification](https://docs.rs/ed25519-dalek/3.0.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict)
+
+All three tests passed on API 26 and API 34 arm64 emulators using the NDK's
+API 26 build target. The API 26 run used the default Android 8.0.0 system
+image (`system-images;android-26;default;arm64-v8a`). The test binary embeds
+the public fixtures and uses the Rust libraries to verify and decrypt them.
+
+Run the host suite from the repository root.
 
 ```sh
 cargo test --locked -p authenticator-bridge --test recovery_hpke
-cargo ndk -t arm64-v8a -P 26 test --locked -p authenticator-bridge --test recovery_hpke --no-run
 ```
 
-For the Android run, push the executable reported by Cargo to a writable
-directory under `/data/local/tmp` and run it with `adb shell`. The test
-embeds the shared public fixture. API 26 runtime behaviour, physical
-devices, sender key provisioning and Sotto-specific envelope vectors
-remain open.
+For an Android run, use the SDK and NDK from the repository setup and
+replace `emulator-5554` with the arm64 device's serial from `adb devices`.
+Cargo NDK builds, copies and runs the test binary through ADB.
+
+```sh
+ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006" \
+  CARGO_NDK_ADB_SERIAL=emulator-5554 \
+  cargo ndk -t arm64-v8a -P 26 test --locked -p authenticator-bridge --test recovery_hpke
+```
+
+Physical devices, other Android ABIs, sender key provisioning and
+Sotto-specific envelope vectors remain open.
 
 ### Recipient derivation from recovery words
 
