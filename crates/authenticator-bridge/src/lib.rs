@@ -286,11 +286,7 @@ mod tests {
             Ok("0072172".to_owned())
         );
         assert_eq!(
-            generate_totp_code(
-                secret,
-                1_111_111_109,
-                parameters(TotpAlgorithm::Sha1, 8)
-            ),
+            generate_totp_code(secret, 1_111_111_109, parameters(TotpAlgorithm::Sha1, 8)),
             Ok("07081804".to_owned())
         );
     }
